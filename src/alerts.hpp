@@ -36,7 +36,7 @@ class alert_dispatcher {
   bool send_webhook(const job& j, const std::vector<uint8_t>& img, const std::vector<uint8_t>& clip);
   bool send_email_api(const job& j, const std::vector<uint8_t>& img);
   bool send_gsm(const job& j, const std::vector<uint8_t>& img);
-  const config& cfg_;
+  const config cfg_;  // by value: worker thread reads it (audit slice8 LOW latent UAF if owner dies first)
   std::thread th_;
   std::mutex m_;
   std::condition_variable cv_;

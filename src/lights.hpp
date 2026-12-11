@@ -80,11 +80,11 @@ class async_light_backend : public light_backend {
   const char* name() const override;
   bool link_ok() const { return link_ok_.load(); }
  private:
-  void worker();
+  struct impl;
+  void worker(std::shared_ptr<impl> sp);
   std::unique_ptr<light_backend> real_;
   // worker thread, condition variable etc. are defined in the .cpp via pimpl
-  struct impl;
-  std::unique_ptr<impl> p_;
+  std::shared_ptr<impl> p_;  // shared: in-flight callers keep impl alive (audit slice10 M)
   std::atomic<bool> link_ok_{false};  // false until first confirmed delivery
 };
 

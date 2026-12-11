@@ -17,6 +17,10 @@
 namespace signaleye {
 
 std::vector<detection> apply_nms(std::vector<detection> dets, float iou_thr) {
+  // Drop non-finite-confidence detections first (audit L1: NaN breaks sort ordering).
+  dets.erase(std::remove_if(dets.begin(), dets.end(),
+                            [](const detection& d) { return !std::isfinite(d.confidence); }),
+             dets.end());
   std::sort(dets.begin(), dets.end(), [](const detection& a, const detection& b) { return a.confidence > b.confidence; });
   std::vector<detection> kept;
   for (auto& d : dets) {
@@ -36,6 +40,8 @@ std::vector<detection> apply_nms(std::vector<detection> dets, float iou_thr) {
 
 #if SIGNALEYE_HAS_ONNX
 struct yolo_onnx_detector::impl {
+  std::mutex detect_m;  // serializes detect() - buffers below are reused (audit H1)
+  std::atomic<int> err_count{0};
   Ort::Env env{ORT_LOGGING_LEVEL_WARNING, "signaleye"};
   std::unique_ptr<Ort::Session> session;
   Ort::MemoryInfo mem = Ort::MemoryInfo::CreateCpu(OrtArenaAllocator, OrtMemTypeCPU);
@@ -49,7 +55,9 @@ struct yolo_onnx_detector::impl {
   frame letterboxed;
 };
 
-yolo_onnx_detector::yolo_onnx_detector(const config& cfg) : p_(std::make_unique<impl>()), cfg_(&cfg) {
+yolo_onnx_detector::yolo_onnx_detector(const config& cfg) : p_(std::make_unique<impl>()) {
+  conf_snapshot_ = cfg.confidence;
+  nms_snapshot_ = cfg.nms_iou;
   try {
     Ort::SessionOptions opts;
     int thr = cfg.ort_threads > 0 ? cfg.ort_threads
@@ -66,8 +74,10 @@ yolo_onnx_detector::yolo_onnx_detector(const config& cfg) : p_(std::make_unique<
     auto outnm = p_->session->GetOutputNameAllocated(0, Ort::AllocatorWithDefaultOptions());
     p_->out_name = outnm.get() ? std::string(outnm.get()) : "output0";
     auto shape = p_->session->GetInputTypeInfo(0).GetTensorTypeAndShapeInfo().GetShape();
-    if (shape.size() == 4 && shape[2] > 0 && shape[3] > 0) { p_->in_h = (int)shape[2]; p_->in_w = (int)shape[3]; }
-    else { p_->in_h = p_->in_w = cfg.input_size; }
+    // Validate int64 dims BEFORE casting (audit M1): cap at 16384, else default.
+    if (shape.size() == 4 && shape[2] > 0 && shape[2] <= 16384 && shape[3] > 0 && shape[3] <= 16384) {
+      p_->in_h = (int)shape[2]; p_->in_w = (int)shape[3];
+    } else { p_->in_h = p_->in_w = std::clamp(cfg.input_size, 64, 16384); }
     input_size_ = p_->in_w;
     ok_ = true;
     std::cout << "[detector] ONNX loaded: " << cfg.model_path << " input=" << p_->in_w << "x" << p_->in_h
@@ -80,6 +90,7 @@ yolo_onnx_detector::yolo_onnx_detector(const config& cfg) : p_(std::make_unique<
 yolo_onnx_detector::~yolo_onnx_detector() = default;
 
 std::vector<detection> yolo_onnx_detector::detect(const frame& f) {
+  std::lock_guard<std::mutex> lock(p_->detect_m);  // audit H1: reused buffers are not thread-safe
   std::vector<detection> out;
   if (!ok_ || f.empty()) return out;
   auto t0 = std::chrono::steady_clock::now();
@@ -114,6 +125,18 @@ std::vector<detection> yolo_onnx_detector::detect(const frame& f) {
       return out;
     }
     const float* data = r0.GetTensorData<float>();
+    // Batch/dims/numel validation (audit M2): never index an unchecked shape.
+    if (oshape.size() != 3 || oshape[0] != 1 || oshape[1] <= 0 || oshape[2] <= 0 ||
+        oshape[1] > INT_MAX || oshape[2] > INT_MAX ||
+        (__int128)oshape[1] * oshape[2] != (__int128)info.GetElementCount() ||
+        (info.GetElementCount() > 0 && data == nullptr)) {
+      degraded_ = true;
+      if (!p_->shape_warned) {
+        p_->shape_warned = true;
+        std::cerr << "[detector] WARNING unsupported output shape/batch - returning no detections\n";
+      }
+      return out;
+    }
     int dim1 = (int)oshape[1], dim2 = (int)oshape[2];
     bool transposed = (dim1 == 84);  // [1,84,N]
     int N = transposed ? dim2 : dim1;
@@ -137,7 +160,7 @@ std::vector<detection> yolo_onnx_detector::detect(const frame& f) {
         float v = at(4 + c);
         if (v > best) { best = v; bestc = c; }
       }
-      if (best < cfg_->confidence || bestc < 0) continue;
+      if (best < conf_snapshot_ || bestc < 0) continue;
       float cx = at(0), cy = at(1), w = at(2), h = at(3);
       if (!(w > 0 && h > 0)) continue;
       detection d;
@@ -157,11 +180,11 @@ std::vector<detection> yolo_onnx_detector::detect(const frame& f) {
                        [](const detection& a, const detection& b) { return a.confidence > b.confidence; });
       raw.resize(512);
     }
-    out = apply_nms(std::move(raw), cfg_->nms_iou);
+    out = apply_nms(std::move(raw), nms_snapshot_);
   } catch (const std::exception& e) {
     degraded_ = true;  // audit M5: inference exceptions are degradation too
-    static int err_count = 0;
-    if (++err_count <= 3 || err_count % 100 == 0)
+    int n = ++p_->err_count;
+    if (n <= 3 || n % 100 == 0)
       std::cerr << "[detector] WARNING inference error: " << e.what() << "\n";
     out.clear();
   }
@@ -184,8 +207,12 @@ class null_detector : public detector {
 std::unique_ptr<detector> make_detector(const config& cfg, bool sim_mode) {
   if (sim_mode) return std::make_unique<simulated_detector>();
 #if SIGNALEYE_HAS_ONNX
-  auto d = std::make_unique<yolo_onnx_detector>(cfg);
-  if (d->ok()) return d;
+  try {
+    auto d = std::make_unique<yolo_onnx_detector>(cfg);
+    if (d->ok()) return d;
+  } catch (const std::exception& e) {
+    std::cerr << "[detector] WARNING construction failed: " << e.what() << "\n";  // audit L3
+  }
   std::cerr << "[detector] falling back to no-detector (check model path " << cfg.model_path << ")\n";
 #else
   (void)cfg;

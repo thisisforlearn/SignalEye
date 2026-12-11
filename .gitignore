@@ -43,3 +43,6 @@ evidence/
 tools/sample-bus.jpg
 
 Browser-images/
+
+build-asan/
+build-analyzer/

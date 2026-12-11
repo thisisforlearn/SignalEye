@@ -35,15 +35,9 @@ std::string base64_encode(const std::vector<uint8_t>& data) {
 }
 
 std::vector<uint8_t> read_file_bytes(const std::string& path) {
-  std::ifstream in(path, std::ios::binary | std::ios::ate);
-  if (!in) return {};
-  std::streamoff n = in.tellg();
-  if (n <= 0) return {};
-  in.seekg(0);
-  std::vector<uint8_t> b((size_t)n);
-  in.read((char*)b.data(), n);
-  if (!in) return {};
-  return b;
+  // Uncapped legacy helper kept for internal use: delegate to the capped
+  // reader with a generous ceiling so a sparse/huge file can never OOM (slice7 M1).
+  return read_file_bytes_capped(path, 64u * 1024 * 1024);
 }
 
 std::vector<uint8_t> read_file_bytes_capped(const std::string& path, size_t cap) {
@@ -141,7 +135,10 @@ bool serial_port::write_bytes(const uint8_t* d, size_t n) {
   while (off < n) {
     ssize_t w = ::write(fd_, d + off, n - off);
     if (w > 0) { off += (size_t)w; continue; }
-    if (w < 0 && (errno == EINTR)) continue;
+    if (w < 0 && (errno == EINTR)) {
+      if (std::chrono::steady_clock::now() > deadline) return false;  // audit slice7 L6
+      continue;
+    }
     if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
       if (std::chrono::steady_clock::now() > deadline) return false;
       struct pollfd pfd{fd_, POLLOUT, 0};
@@ -157,11 +154,19 @@ std::string serial_port::read_for(int ms) {
   std::string acc;
   auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
   uint8_t buf[512];
+  int consecutive_failures = 0;
   while (std::chrono::steady_clock::now() < deadline) {
+    if (acc.size() > 64 * 1024) acc.erase(0, acc.size() - 32 * 1024);  // audit slice7 L2: bounded accumulation
 #ifdef _WIN32
     if (!handle_) break;
     DWORD r = 0;
-    if (ReadFile((HANDLE)handle_, buf, sizeof(buf), &r, nullptr) && r > 0) acc.append((char*)buf, r);
+    if (!ReadFile((HANDLE)handle_, buf, sizeof(buf), &r, nullptr)) {
+      if (++consecutive_failures > 20) break;  // persistent error (device gone): don't busy-spin (audit slice7 L5)
+      std::this_thread::sleep_for(std::chrono::milliseconds(10));
+      continue;
+    }
+    consecutive_failures = 0;
+    if (r > 0) acc.append((char*)buf, r);
 #else
     if (fd_ < 0) break;
     ssize_t r = ::read(fd_, buf, sizeof(buf));
@@ -187,10 +192,13 @@ alert_dispatcher::alert_dispatcher(const config& cfg) : cfg_(cfg) {
   th_ = std::thread([this] { worker(); });
 }
 alert_dispatcher::~alert_dispatcher() {
-  stop_deadline_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(
-                          (std::chrono::steady_clock::now() + std::chrono::seconds(10)).time_since_epoch())
-                          .count();
-  stop_ = true;
+  {
+    std::lock_guard<std::mutex> lk(m_);  // stop flag changes under the CV mutex (audit slice8 M)
+    stop_deadline_ms_ = std::chrono::duration_cast<std::chrono::milliseconds>(
+                            (std::chrono::steady_clock::now() + std::chrono::seconds(10)).time_since_epoch())
+                            .count();
+    stop_ = true;
+  }
   cv_.notify_all();
   if (th_.joinable()) th_.join();
 }
@@ -421,8 +429,11 @@ void alert_dispatcher::worker() {
     if (any) sent_count_++;
     std::cout << "[alert] event #" << j.ev.id << " " << j.ev.type
               << (any ? " -> delivered via >=1 channel" : " -> dashboard only (no channel configured/failed)") << "\n";
-    in_flight_ = false;
-    cv_.notify_all();  // flush() waiters
+    {
+      std::lock_guard<std::mutex> lk(m_);  // clear under lock, then notify (audit slice8 LOW / slice18 L1)
+      in_flight_ = false;
+      cv_.notify_all();
+    }
   }
 }
 

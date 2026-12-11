@@ -39,25 +39,29 @@ void put_px(frame& img, int x, int y, Color c) {
 }
 
 // Axis-aligned filled rectangle [x0,x1) x [y0,y1), clipped to the frame.
+// Finite-checked + double-clamped before any float->int cast (audit slice17 M).
 void fill_rect(frame& img, float x0, float y0, float x1, float y1, Color c) {
+  if (!std::isfinite(x0) || !std::isfinite(y0) || !std::isfinite(x1) || !std::isfinite(y1)) return;
   if (x1 < x0) std::swap(x0, x1);
   if (y1 < y0) std::swap(y0, y1);
-  const int ix0 = std::max(0, static_cast<int>(std::floor(x0)));
-  const int iy0 = std::max(0, static_cast<int>(std::floor(y0)));
-  const int ix1 = std::min(img.width, static_cast<int>(std::ceil(x1)));
-  const int iy1 = std::min(img.height, static_cast<int>(std::ceil(y1)));
+  const int ix0 = (int)std::clamp(std::floor((double)x0), 0.0, (double)img.width);
+  const int iy0 = (int)std::clamp(std::floor((double)y0), 0.0, (double)img.height);
+  const int ix1 = (int)std::clamp(std::ceil((double)x1), 0.0, (double)img.width);
+  const int iy1 = (int)std::clamp(std::ceil((double)y1), 0.0, (double)img.height);
   for (int y = iy0; y < iy1; ++y)
     for (int x = ix0; x < ix1; ++x) put_px(img, x, y, c);
 }
 
 void disc(frame& img, float cx, float cy, float r, Color c) {
-  const int ix0 = static_cast<int>(std::floor(cx - r));
-  const int ix1 = static_cast<int>(std::ceil(cx + r));
-  const int iy0 = static_cast<int>(std::floor(cy - r));
-  const int iy1 = static_cast<int>(std::ceil(cy + r));
+  if (!std::isfinite(cx) || !std::isfinite(cy) || !std::isfinite(r) || r < 0) return;
+  // Pre-clip bbox to the frame (audit slice17 L2): bounded loops, no overflow.
+  const int ix0 = (int)std::clamp(std::floor((double)cx - r), 0.0, (double)img.width);
+  const int ix1 = (int)std::clamp(std::ceil((double)cx + r), 0.0, (double)img.width);
+  const int iy0 = (int)std::clamp(std::floor((double)cy - r), 0.0, (double)img.height);
+  const int iy1 = (int)std::clamp(std::ceil((double)cy + r), 0.0, (double)img.height);
   const float r2 = r * r;
-  for (int y = iy0; y <= iy1; ++y)
-    for (int x = ix0; x <= ix1; ++x) {
+  for (int y = iy0; y < iy1; ++y)
+    for (int x = ix0; x < ix1; ++x) {
       const float dx = x + 0.5f - cx, dy = y + 0.5f - cy;
       if (dx * dx + dy * dy <= r2) put_px(img, x, y, c);
     }
@@ -65,15 +69,16 @@ void disc(frame& img, float cx, float cy, float r, Color c) {
 
 void fill_polygon(frame& img, const std::vector<std::pair<float, float>>& pts, Color c) {
   if (pts.size() < 3) return;
+  for (const auto& p : pts) if (!std::isfinite(p.first) || !std::isfinite(p.second)) return;
   float x0 = pts[0].first, x1 = pts[0].first, y0 = pts[0].second, y1 = pts[0].second;
   for (const auto& p : pts) {
     x0 = std::min(x0, p.first); x1 = std::max(x1, p.first);
     y0 = std::min(y0, p.second); y1 = std::max(y1, p.second);
   }
-  const int ix0 = std::max(0, static_cast<int>(std::floor(x0)));
-  const int ix1 = std::min(img.width, static_cast<int>(std::ceil(x1)));
-  const int iy0 = std::max(0, static_cast<int>(std::floor(y0)));
-  const int iy1 = std::min(img.height, static_cast<int>(std::ceil(y1)));
+  const int ix0 = (int)std::clamp(std::floor((double)x0), 0.0, (double)img.width);
+  const int ix1 = (int)std::clamp(std::ceil((double)x1), 0.0, (double)img.width);
+  const int iy0 = (int)std::clamp(std::floor((double)y0), 0.0, (double)img.height);
+  const int iy1 = (int)std::clamp(std::ceil((double)y1), 0.0, (double)img.height);
   const std::size_t n = pts.size();
   for (int y = iy0; y < iy1; ++y) {
     for (int x = ix0; x < ix1; ++x) {
@@ -154,8 +159,8 @@ struct sim_scene::impl {
   int acc_a = -1, acc_b = -1;  // indexes of the two accident cars (SB, EB)
 
   impl(int width, int height, scenario initial) {
-    W = (width > 0) ? width : 640;
-    H = (height > 0) ? height : 480;
+    W = std::clamp(width > 0 ? width : 640, 160, 4096);   // audit slice17 L: bounded allocation
+    H = std::clamp(height > 0 ? height : 480, 120, 4096);
     scale = std::min(static_cast<float>(W) / 640.f, static_cast<float>(H) / 480.f);
     if (scale <= 0.f) scale = 1.f;
     vx0 = 0.45f * W; vx1 = 0.55f * W;
@@ -430,7 +435,7 @@ struct sim_scene::impl {
   // ---- simulation step ---------------------------------------------------
   sim_frame step_frame(float dt_s, const std::string& ns_light,
                        const std::string& ew_light) {
-    const float dt = std::max(0.f, dt_s);
+    const float dt = std::isfinite(dt_s) ? std::clamp(dt_s, 0.f, 1.f) : 0.f;  // audit slice16 L: NaN/inf dt must never poison positions (sort UB)
     time_s += dt;
     const char ns = light_code(ns_light);
     const char ew = light_code(ew_light);
@@ -446,6 +451,11 @@ struct sim_scene::impl {
     prev_centres.reserve(cars.size());
     for (const Car& c : cars) prev_centres.push_back(centre(c));
 
+    // Defensive repair: non-finite state must never reach std::sort (audit slice16).
+    for (Car& c : cars) {
+      if (!std::isfinite(c.pos)) c.pos = 0.f;
+      if (!std::isfinite(c.speed)) c.speed = 0.f;
+    }
     const float accel = 85.f * scale;
     const float brake = 140.f * scale;
     const float profile = 60.f * scale;  // v_allow = sqrt(2*profile*d)
@@ -855,6 +865,9 @@ struct sim_scene::impl {
     draw_static(out.img);
     for (const Car& c : cars) {
       if (c.waiting) continue;
+      const auto ctr0 = centre(c);
+      if (!std::isfinite(ctr0.first) || !std::isfinite(ctr0.second)) continue;  // audit slice17: skip poisoned entities
+      if (!std::isfinite(c.pos) || !std::isfinite(c.speed)) continue;
       draw_vehicle(out.img, c);
       const auto ctr = centre(c);
       const float vw = vertical(c.lane) ? c.width : c.length;
@@ -871,6 +884,7 @@ struct sim_scene::impl {
       out.ground_truth.push_back(d);
     }
     for (const Ped& p : peds) {
+      if (!std::isfinite(p.x) || !std::isfinite(p.y)) continue;  // audit slice17
       draw_ped(out.img, p);
       const float pw = 18.f * scale, ph = 17.f * scale;  // matches drawn body+head+shadow extent (audit L5/L9)
       float x0 = p.x - 0.5f * pw, x1 = p.x + 0.5f * pw;

@@ -82,8 +82,18 @@ bool esp32_source::next(frame& f) {
   cli.set_read_timeout(3, 0);
   httplib::Headers h;
   if (!token_.empty()) h.emplace("X-SignalEye-Token", token_);
-  auto res = cli.Get(base_prefix_ + "/capture", h);
-  bool ok = res && res->status == 200 && util::decode_jpeg_memory((const uint8_t*)res->body.data(), res->body.size(), f);
+  // Streaming capped download (audit slice11 M): httplib's Client has no
+  // payload cap, so the receiver aborts the transfer past 8 MiB.
+  std::string body;
+  bool overflow = false;
+  auto receiver = [&body, &overflow](const char* data, size_t len) {
+    if (body.size() + len > 8 * 1024 * 1024) { overflow = true; return false; }
+    body.append(data, len);
+    return true;
+  };
+  auto res = cli.Get(base_prefix_ + "/capture", h, receiver);
+  bool ok = res && res->status == 200 && !overflow && !body.empty() &&
+            util::decode_jpeg_memory((const uint8_t*)body.data(), body.size(), f);
   std::this_thread::sleep_for(std::chrono::milliseconds(interval_ms_));
   return ok;
 }

@@ -4,6 +4,7 @@
 // Shared small utilities: progress bar (required UX for anything long-running),
 // letterbox resize, JPEG encode/decode, annotation drawing, MJPEG AVI writer.
 #include <algorithm>
+#include <climits>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -34,41 +35,71 @@ inline void progress(const std::string& label, float frac) {
 inline void progress_done(const std::string& label) { progress(label, 1.f); std::cout << "\n"; }
 
 // ---- JPEG helpers ----
+// All helpers validate the frame invariant (w*h*3 <= rgb.size(), computed in
+// uint64) before touching pixels - a truncated/empty buffer must never cause
+// OOB reads inside stb or the letterbox loops (memory-audit slice 1).
+inline bool frame_buffer_ok(const frame& f) {
+  if (f.width <= 0 || f.height <= 0) return false;
+  __uint128_t need = (__uint128_t)(uint32_t)f.width * (uint32_t)f.height * 3;
+  return need <= f.rgb.size();
+}
+struct stb_pixels {
+  unsigned char* p = nullptr;
+  stb_pixels() = default;
+  ~stb_pixels() { if (p) stbi_image_free(p); }
+  stb_pixels(const stb_pixels&) = delete;
+  stb_pixels& operator=(const stb_pixels&) = delete;
+};
 inline bool decode_jpeg_memory(const uint8_t* data, size_t len, frame& out) {
-  int w = 0, h = 0, ch = 0;
-  unsigned char* px = stbi_load_from_memory(data, (int)len, &w, &h, &ch, 3);
-  if (!px) return false;
-  out.width = w; out.height = h;
-  out.rgb.assign(px, px + (size_t)w * h * 3);
-  stbi_image_free(px);
-  return !out.empty();
+  if (!data || len == 0 || len > (size_t)INT_MAX) return false;
+  int w = 0, h = 0;
+  if (!stbi_info_from_memory(data, (int)len, &w, &h, nullptr)) return false;
+  if (w <= 0 || h <= 0 || (__uint128_t)(uint32_t)w * (uint32_t)h > 32'000'000) return false;  // decompression-bomb cap
+  stb_pixels px;
+  px.p = stbi_load_from_memory(data, (int)len, &w, &h, nullptr, 3);
+  if (!px.p) return false;
+  frame tmp;
+  tmp.width = w; tmp.height = h;
+  tmp.rgb.assign(px.p, px.p + (size_t)w * (size_t)h * 3);  // bad_alloc: guard frees, out untouched
+  out = std::move(tmp);                // commit only on success
+  return true;
 }
 inline bool decode_image_file(const std::string& path, frame& out) {
-  int w = 0, h = 0, ch = 0;
-  unsigned char* px = stbi_load(path.c_str(), &w, &h, &ch, 3);
-  if (!px) return false;
-  out.width = w; out.height = h;
-  out.rgb.assign(px, px + (size_t)w * h * 3);
-  stbi_image_free(px);
-  return !out.empty();
+  int w = 0, h = 0;
+  if (!stbi_info(path.c_str(), &w, &h, nullptr)) return false;
+  if (w <= 0 || h <= 0 || (__uint128_t)(uint32_t)w * (uint32_t)h > 32'000'000) return false;
+  stb_pixels px;
+  px.p = stbi_load(path.c_str(), &w, &h, nullptr, 3);
+  if (!px.p) return false;
+  frame tmp;
+  tmp.width = w; tmp.height = h;
+  tmp.rgb.assign(px.p, px.p + (size_t)w * (size_t)h * 3);
+  out = std::move(tmp);
+  return true;
 }
 inline std::vector<uint8_t> encode_jpeg(const frame& f, int quality = 80) {
-  struct ctx { std::vector<uint8_t>* out; };
+  if (!frame_buffer_ok(f)) return {};
+  struct ctx { std::vector<uint8_t>* out; bool failed = false; };
   auto cb = [](void* c, void* data, int size) {
     auto* v = (ctx*)c;
-    const uint8_t* p = (const uint8_t*)data;
-    v->out->insert(v->out->end(), p, p + size);
+    if (!v || !v->out || !data || size < 0) { if (v) v->failed = true; return; }
+    try {
+      const uint8_t* p = (const uint8_t*)data;
+      v->out->insert(v->out->end(), p, p + size);
+    } catch (...) { v->failed = true; }  // never throw through stb's C frames
   };
   std::vector<uint8_t> out;
   ctx c{&out};
   int ok = stbi_write_jpg_to_func(cb, &c, f.width, f.height, 3, f.rgb.data(), quality);
-  return ok ? out : std::vector<uint8_t>{};
+  return (ok && !c.failed) ? out : std::vector<uint8_t>{};
 }
 
 // ---- letterbox resize (bilinear, RGB) ----
 // Returns resized frame and the scale/padding used to map boxes back.
 struct letterbox_info { float scale; int pad_x, pad_y, in_w, in_h; };
 inline frame letterbox(const frame& src, int size, letterbox_info& info) {
+  info = {0.f, 0, 0, src.width, src.height};
+  if (!frame_buffer_ok(src) || size <= 0 || size > 16384) return frame{};  // audit slice1 H1/H2/H5
   info.in_w = src.width; info.in_h = src.height;
   info.scale = std::min((float)size / src.width, (float)size / src.height);
   int nw = std::max(1, (int)std::lround(src.width * info.scale));
@@ -102,6 +133,8 @@ inline frame letterbox(const frame& src, int size, letterbox_info& info) {
 
 // Rectangular letterbox (target W x H may differ; for non-square ONNX inputs).
 inline frame letterbox_rect(const frame& src, int tw, int th, letterbox_info& info) {
+  info = {0.f, 0, 0, src.width, src.height};
+  if (!frame_buffer_ok(src) || tw <= 0 || th <= 0 || tw > 16384 || th > 16384) return frame{};  // audit slice1
   info.in_w = src.width; info.in_h = src.height;
   info.scale = std::min((float)tw / src.width, (float)th / src.height);
   int nw = std::max(1, (int)std::lround(src.width * info.scale));
@@ -178,13 +211,21 @@ inline http_url parse_http_url(const std::string& url_in) {
 // ---- annotation drawing ----
 inline void set_px(frame& f, int x, int y, uint8_t r, uint8_t g, uint8_t b) {
   if (x < 0 || y < 0 || x >= f.width || y >= f.height) return;
-  uint8_t* p = &f.rgb[((size_t)y * f.width + x) * 3];
+  size_t idx = ((size_t)y * (size_t)f.width + (size_t)x) * 3;
+  if (idx + 3 > f.rgb.size()) return;  // audit slice2 M1: never trust w/h alone
+  uint8_t* p = &f.rgb[idx];
   p[0] = r; p[1] = g; p[2] = b;
 }
 inline void draw_rect(frame& f, int x0, int y0, int x1, int y1, uint8_t r, uint8_t g, uint8_t b, int th = 2) {
-  for (int t = 0; t < th; t++) {
-    for (int x = x0; x <= x1; x++) { set_px(f, x, y0 + t, r, g, b); set_px(f, x, y1 - t, r, g, b); }
-    for (int y = y0; y <= y1; y++) { set_px(f, x0 + t, y, r, g, b); set_px(f, x1 - t, y, r, g, b); }
+  // Clamp in int64 first (audit slice2 L2: no signed overflow near INT extremes).
+  auto cl = [&](int64_t v, int64_t hi) { return (int)std::clamp<int64_t>(v, 0, hi); };
+  int cx0 = cl(x0, (int64_t)f.width - 1), cx1 = cl(x1, (int64_t)f.width - 1);
+  int cy0 = cl(y0, (int64_t)f.height - 1), cy1 = cl(y1, (int64_t)f.height - 1);
+  if (cx1 < cx0 || cy1 < cy0 || f.width <= 0 || f.height <= 0) return;
+  int tmax = std::max(0, th);
+  for (int t = 0; t < tmax; t++) {
+    for (int x = cx0; x <= cx1; x++) { set_px(f, x, cy0 + t, r, g, b); set_px(f, x, cy1 - t, r, g, b); if (x == cx1) break; }
+    for (int y = cy0; y <= cy1; y++) { set_px(f, cx0 + t, y, r, g, b); set_px(f, cx1 - t, y, r, g, b); if (y == cy1) break; }
   }
 }
 // Tiny 5x7-style font subset (A-Z 0-9 space - + : . / %) drawn as scalable blocks.
@@ -240,8 +281,10 @@ inline const char* glyph(char c) {
   }
 }
 inline void draw_text(frame& f, int x, int y, const std::string& text, uint8_t r, uint8_t g, uint8_t b, int scale = 2) {
-  int cx = x;
+  scale = std::clamp(scale, 1, 64);  // audit slice2 L3: bounded scale, int64 coords
+  int64_t cx = x;
   for (char ch_raw : text) {
+    if (cx > (int64_t)f.width) break;  // past the right edge: stop (also caps overflow runaway)
     char c = (ch_raw >= 'a' && ch_raw <= 'z') ? char(ch_raw - 'a' + 'A') : ch_raw;
     const char* gl = glyph(c);
     size_t glen = std::strlen(gl);
@@ -250,10 +293,14 @@ inline void draw_text(frame& f, int x, int y, const std::string& text, uint8_t r
         size_t idx = (size_t)(row * 3 + col);
         if (idx < glen && gl[idx] == 'X')
           for (int dy = 0; dy < scale; dy++)
-            for (int dx = 0; dx < scale; dx++)
-              set_px(f, cx + col * scale + dx, y + row * scale + dy, r, g, b);
+            for (int dx = 0; dx < scale; dx++) {
+              int64_t px = cx + (int64_t)col * scale + dx;
+              int64_t py = (int64_t)y + (int64_t)row * scale + dy;
+              if (px >= INT_MIN && px <= INT_MAX && py >= INT_MIN && py <= INT_MAX)
+                set_px(f, (int)px, (int)py, r, g, b);
+            }
       }
-    cx += 4 * scale;
+    cx += 4LL * scale;
   }
 }
 
@@ -267,8 +314,10 @@ inline bool write_avi_mjpg(const std::string& path, const std::vector<std::vecto
   auto u32 = [&](uint32_t v) { for (int i = 0; i < 4; i++) b.push_back((uint8_t)(v >> (8 * i))); };
   auto u16 = [&](uint16_t v) { b.push_back((uint8_t)v); b.push_back((uint8_t)(v >> 8)); };
 
-  uint32_t movi_bytes = 0;
-  for (auto& j : jpgs) movi_bytes += 8 + (uint32_t)j.size() + (uint32_t)(j.size() & 1);
+  uint64_t movi64 = 0;
+  for (auto& j : jpgs) movi64 += 8 + (uint64_t)j.size() + (uint64_t)(j.size() & 1);
+  if (movi64 > 0xFFFFFF00ULL) return false;  // audit slice2 L4: never wrap uint32 RIFF fields
+  uint32_t movi_bytes = (uint32_t)movi64;
   uint32_t strl_bytes = (8 + 56) + (8 + 40);                 // strh chunk + strf chunk
   uint32_t hdrl_bytes = (8 + 56) + (8 + 4 + 4 + strl_bytes); // avih chunk + LIST strl wrapper
   uint32_t idx_bytes = (uint32_t)jpgs.size() * 16;
@@ -323,7 +372,8 @@ inline bool write_avi_mjpg(const std::string& path, const std::vector<std::vecto
   std::ofstream out(path, std::ios::binary);
   if (!out) return false;
   out.write((const char*)b.data(), (std::streamsize)b.size());
-  return out.good();
+  out.close();
+  return !out.fail();  // audit: flush/close errors are failures, not successes
 }
 
 }  // namespace signaleye::util

@@ -97,8 +97,9 @@ engine::engine(const config& cfg) : cfg_(cfg), plate_(std::make_unique<plate_imp
   for (auto& e : fs::directory_iterator(cfg_.evidence_dir, ec)) {
     std::string fn = e.path().filename().string();
     if (fn.rfind("evt_", 0) == 0) {
-      int v = std::atoi(fn.c_str() + 4);
-      if (v > mx) mx = v;
+      char* endp = nullptr;
+      long long v = std::strtoll(fn.c_str() + 4, &endp, 10);  // audit: atoi overflow UB avoided
+      if (endp && endp != fn.c_str() + 4 && v > mx && v < INT_MAX) mx = (int)v;
     }
   }
   next_id_ = mx + 1;
@@ -215,10 +216,13 @@ std::vector<event_record> engine::take_clip_ready() {
 std::string engine::read_plate(const track& t, const frame& img) {
   if (!plate_->loaded || img.empty()) return "";
 #if SIGNALEYE_HAS_ONNX
-  int x0 = (int)t.det.x0, x1 = (int)t.det.x1;
-  int y0 = (int)(t.det.y0 + t.det.h() * 0.55), y1 = (int)t.det.y1;
-  x0 = std::clamp(x0, 0, img.width - 1); x1 = std::clamp(x1, x0 + 1, img.width);
-  y0 = std::clamp(y0, 0, img.height - 1); y1 = std::clamp(y1, y0 + 1, img.height);
+  // Crop lower-rear 45% of the vehicle box. Clamp in FLOAT first: casting
+  // NaN/Inf/huge floats to int is UB (audit slice4 L).
+  if (!std::isfinite(t.det.x0) || !std::isfinite(t.det.y0) || !std::isfinite(t.det.x1) || !std::isfinite(t.det.y1)) return "";
+  int x0 = (int)std::clamp(t.det.x0, 0.f, (float)img.width);
+  int x1 = (int)std::clamp(t.det.x1, 0.f, (float)img.width);
+  int y0 = (int)std::clamp(t.det.y0 + t.det.h() * 0.55f, 0.f, (float)img.height);
+  int y1 = (int)std::clamp(t.det.y1, 0.f, (float)img.height);
   if (x1 - x0 < 24 || y1 - y0 < 8) return "";
   if (!plate_->tried) {
     plate_->tried = true;
@@ -252,11 +256,12 @@ std::string engine::read_plate(const track& t, const frame& img) {
   }
   if (!plate_->sess) return "";
   int cw = x1 - x0, chh = y1 - y0;
-  std::vector<float> tensor((size_t)plate_->in_c * plate_->in_h * plate_->in_w);
-  for (int y = 0; y < plate_->in_h; y++) {
-    int sy = y0 + std::min(chh - 1, y * chh / std::max(1, plate_->in_h));
-    for (int x = 0; x < plate_->in_w; x++) {
-      int sx = x0 + std::min(cw - 1, x * cw / std::max(1, plate_->in_w));
+  try {
+    std::vector<float> tensor((size_t)plate_->in_c * plate_->in_h * plate_->in_w);  // inside try (audit slice4 L)
+    for (int y = 0; y < plate_->in_h; y++) {
+      int sy = y0 + (int)std::min<int64_t>(chh - 1, (int64_t)y * chh / std::max(1, plate_->in_h));
+      for (int x = 0; x < plate_->in_w; x++) {
+        int sx = x0 + (int)std::min<int64_t>(cw - 1, (int64_t)x * cw / std::max(1, plate_->in_w));
       const uint8_t* p = &img.rgb[((size_t)sy * img.width + sx) * 3];
       float v = (0.299f * p[0] + 0.587f * p[1] + 0.114f * p[2]) / 255.f;
       v = v * 2.f - 1.f;
@@ -264,7 +269,6 @@ std::string engine::read_plate(const track& t, const frame& img) {
       for (int c = 0; c < plate_->in_c; c++) tensor[(size_t)c * plate_->in_h * plate_->in_w + idx] = v;
     }
   }
-  try {
     std::array<int64_t, 4> dims{1, plate_->in_c, plate_->in_h, plate_->in_w};
     Ort::Value input = Ort::Value::CreateTensor<float>(*plate_->mem, tensor.data(), tensor.size(), dims.data(), 4);
     const char* ins[]{plate_->in_name.c_str()};
@@ -278,9 +282,20 @@ std::string engine::read_plate(const track& t, const frame& img) {
     }
     auto osh = info.GetShape();
     if (osh.size() < 2) return "";
-    int T = (int)osh[osh.size() - 2], C = (int)osh[osh.size() - 1];
-    if (T < 1 || C < 2) return "";
+    // Validate dims as int64 BEFORE narrowing, and against the real element
+    // count (audit slice4 M): never index a tensor by unchecked shape values.
+    int64_t dT = osh[osh.size() - 2], dC = osh[osh.size() - 1];
+    if (dT < 1 || dC < 2 || dT > INT_MAX || dC > INT_MAX) return "";
+    __int128 numel = (__int128)dT * dC;
+    for (size_t i = 0; i + 2 < osh.size(); i++) {
+      if (osh[i] <= 0) return "";
+      numel *= osh[i];
+      if (numel > (__int128)info.GetElementCount()) return "";
+    }
+    if (numel != (__int128)info.GetElementCount()) return "";
+    int T = (int)dT, C = (int)dC;
     const float* data = results[0].GetTensorData<float>();
+    if (!data) return "";
     std::string raw;
     int prev = -1;
     for (int ti = 0; ti < T; ti++) {

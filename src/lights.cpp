@@ -6,6 +6,7 @@
 #include <iostream>
 #include <json.hpp>
 #include <mutex>
+#include <stdexcept>
 #include <thread>
 #include <httplib.h>
 #include "util.hpp"
@@ -118,8 +119,10 @@ struct async_light_backend::impl {
 };
 
 async_light_backend::async_light_backend(std::unique_ptr<light_backend> real)
-    : real_(std::move(real)), p_(std::make_unique<impl>()) {
-  p_->th = std::thread([this] { worker(); });
+    : real_(std::move(real)), p_(std::make_shared<impl>()) {
+  if (!real_) throw std::invalid_argument("async_light_backend requires a non-null backend");
+  auto self = p_;
+  p_->th = std::thread([this, self] { worker(self); });
 }
 async_light_backend::~async_light_backend() {
   {
@@ -131,47 +134,52 @@ async_light_backend::~async_light_backend() {
 }
 const char* async_light_backend::name() const { return real_->name(); }
 bool async_light_backend::set(const std::string& ns, const std::string& ew) {
+  auto self = p_;  // keep impl alive for this call (audit slice10 M)
   {
-    std::lock_guard<std::mutex> lk(p_->m);
-    p_->want_ns = ns; p_->want_ew = ew; p_->dirty = true;
+    std::lock_guard<std::mutex> lk(self->m);
+    self->want_ns = ns; self->want_ew = ew; self->dirty = true;
   }
-  p_->cv.notify_one();
+  self->cv.notify_one();
   return true;
 }
 bool async_light_backend::heartbeat() {
+  auto self = p_;  // keep impl alive for this call (audit slice10 M)
   {
-    std::lock_guard<std::mutex> lk(p_->m);
-    p_->hb_due = true;
+    std::lock_guard<std::mutex> lk(self->m);
+    self->hb_due = true;
   }
-  p_->cv.notify_one();
+  self->cv.notify_one();
   return true;
 }
 bool async_light_backend::buzzer(bool on) {
+  auto self = p_;  // keep impl alive for this call (audit slice10 M)
   {
-    std::lock_guard<std::mutex> lk(p_->m);
-    p_->buzz_on = on; p_->buzz_pending = true; p_->buzz_seconds = 0;
+    std::lock_guard<std::mutex> lk(self->m);
+    self->buzz_on = on; self->buzz_pending = true; self->buzz_seconds = 0;
   }
-  p_->cv.notify_one();
+  self->cv.notify_one();
   return true;
 }
 bool async_light_backend::buzzer_pattern(float seconds) {
+  auto self = p_;  // keep impl alive for this call (audit slice10 M)
   {
-    std::lock_guard<std::mutex> lk(p_->m);
-    p_->buzz_seconds = seconds; p_->buzz_pending = true;
+    std::lock_guard<std::mutex> lk(self->m);
+    self->buzz_seconds = seconds; self->buzz_pending = true;
   }
-  p_->cv.notify_one();
+  self->cv.notify_one();
   return true;
 }
 bool async_light_backend::flush(int timeout_ms) {
+  auto self = p_;  // keep impl alive for this call (audit slice10 M)
   auto deadline = std::chrono::steady_clock::now() + std::chrono::milliseconds(timeout_ms);
-  std::unique_lock<std::mutex> lk(p_->m);
-  return p_->cv.wait_until(lk, deadline, [&] {
-    return p_->delivered_ns == p_->want_ns && p_->delivered_ew == p_->want_ew &&
-           !p_->dirty && !p_->buzz_pending && !p_->buzz_running;
+  std::unique_lock<std::mutex> lk(self->m);
+  return self->cv.wait_until(lk, deadline, [&] {
+    return self->delivered_ns == self->want_ns && self->delivered_ew == self->want_ew &&
+           !self->dirty && !self->buzz_pending && !self->buzz_running;
   });
 }
 
-void async_light_backend::worker() {
+void async_light_backend::worker(std::shared_ptr<impl> sp) {
   int backoff_ms = 250;
   auto last_log = std::chrono::steady_clock::now() - std::chrono::seconds(60);
   while (true) {
@@ -181,29 +189,28 @@ void async_light_backend::worker() {
     bool attempted = false;
     bool ok = true;
     {
-      std::unique_lock<std::mutex> lk(p_->m);
-      p_->cv.wait_for(lk, std::chrono::milliseconds(1000), [&] {
-        return p_->stop || p_->dirty || p_->hb_due || p_->buzz_pending;
+      std::unique_lock<std::mutex> lk(sp->m);
+      sp->cv.wait_for(lk, std::chrono::milliseconds(1000), [&] {
+        return sp->stop || sp->dirty || sp->hb_due || sp->buzz_pending;
       });
-      if (p_->stop) return;
-      want_ns = p_->want_ns; want_ew = p_->want_ew;
-      do_hb = p_->hb_due; p_->hb_due = false;
-      bool has_state = p_->dirty && want_ns != "?";
-      if (has_state) p_->dirty = false;
-      do_buzz = p_->buzz_pending;
-      buzz_on = p_->buzz_on; buzz_secs = p_->buzz_seconds;
-      p_->buzz_pending = false;
-      if (do_buzz) p_->buzz_running = true;
-      bool need_set = has_state && (want_ns != p_->delivered_ns || want_ew != p_->delivered_ew);
+      if (sp->stop) return;
+      want_ns = sp->want_ns; want_ew = sp->want_ew;
+      do_hb = sp->hb_due; sp->hb_due = false;
+      bool has_state = sp->dirty && want_ns != "?";
+      if (has_state) sp->dirty = false;
+      do_buzz = sp->buzz_pending;
+      buzz_on = sp->buzz_on; buzz_secs = sp->buzz_seconds;
+      sp->buzz_pending = false;
+      if (do_buzz) sp->buzz_running = true;
+      bool need_set = has_state && (want_ns != sp->delivered_ns || want_ew != sp->delivered_ew);
+      bool hb_eligible = sp->delivered_ns != "?";  // snapshot under lock (audit slice10 LOW)
       lk.unlock();
+      bool set_ok = false;
       if (need_set) {
         attempted = true;
-        ok = real_->set(want_ns, want_ew);
-        if (ok) {
-          std::lock_guard<std::mutex> lk2(p_->m);
-          p_->delivered_ns = want_ns; p_->delivered_ew = want_ew;
-        }
-      } else if (do_hb && p_->delivered_ns != "?") {
+        set_ok = real_->set(want_ns, want_ew);
+        ok = set_ok;
+      } else if (do_hb && hb_eligible) {
         attempted = true;
         ok = real_->heartbeat();
       }
@@ -211,10 +218,13 @@ void async_light_backend::worker() {
         attempted = true;
         if (buzz_secs > 0) ok = real_->buzzer_pattern(buzz_secs) && ok;
         else ok = real_->buzzer(buzz_on) && ok;
-        std::lock_guard<std::mutex> lk3(p_->m);
-        p_->buzz_running = false;
       }
-      p_->cv.notify_all();  // flush() waiters
+      {  // state updates + notify UNDER one lock hold (audit slice18 L2: no missed flush wakeup)
+        std::lock_guard<std::mutex> lkN(sp->m);
+        if (set_ok) { sp->delivered_ns = want_ns; sp->delivered_ew = want_ew; }
+        if (do_buzz) sp->buzz_running = false;
+        sp->cv.notify_all();
+      }
     }
     if (!attempted) continue;  // idle timeout: link_ok unchanged (audit LOW)
     link_ok_ = ok;
@@ -226,12 +236,12 @@ void async_light_backend::worker() {
                   << "dashboard state may differ from physical lights\n";
       }
       {
-        std::lock_guard<std::mutex> lk(p_->m);
-        if (p_->delivered_ns != p_->want_ns || p_->delivered_ew != p_->want_ew) p_->dirty = true;
+        std::lock_guard<std::mutex> lk(sp->m);
+        if (sp->delivered_ns != sp->want_ns || sp->delivered_ew != sp->want_ew) sp->dirty = true;
       }
       // Capped backoff before retry (audit HIGH-3: no hot spin on dead serial).
-      std::unique_lock<std::mutex> lk(p_->m);
-      p_->cv.wait_for(lk, std::chrono::milliseconds(backoff_ms), [&] { return p_->stop; });
+      std::unique_lock<std::mutex> lk(sp->m);
+      sp->cv.wait_for(lk, std::chrono::milliseconds(backoff_ms), [&] { return sp->stop; });
       backoff_ms = std::min(backoff_ms * 2, 2000);
     } else {
       backoff_ms = 250;

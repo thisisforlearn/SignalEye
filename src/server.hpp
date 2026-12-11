@@ -53,6 +53,8 @@ class dashboard_server {
   std::thread th_;
   std::atomic<int> listen_state_{0};  // 0 pending, 1 ok, -1 failed
   std::atomic<bool> stopping_{false};
+  std::atomic<bool> run_done_{false};
+  std::mutex lifecycle_m_;  // serializes start/stop transitions (audit slice12 M1)
   std::atomic<int> stream_clients_{0};
   std::mutex m_;
   std::condition_variable cv_;

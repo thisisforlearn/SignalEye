@@ -1,7 +1,9 @@
 // SignalEye - Copyright (C) 2026 Vaibhav
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
+#include <atomic>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 #include "config.hpp"
@@ -15,10 +17,10 @@ class detector {
   virtual std::vector<detection> detect(const frame& f) = 0;
   virtual const char* name() const = 0;
   virtual int input_size() const { return 640; }
-  virtual float last_inference_ms() const { return last_ms_; }
+  virtual float last_inference_ms() const { return last_ms_.load(); }
   virtual bool degraded() const { return false; }  // loaded but producing no usable output
  protected:
-  float last_ms_ = 0;
+  std::atomic<float> last_ms_{0};
 };
 
 // Ground-truth passthrough used in simulation (boxes come from the sim scene).
@@ -42,15 +44,15 @@ class yolo_onnx_detector : public detector {
   const char* name() const override { return "yolo11n-onnx"; }
   int input_size() const override { return input_size_; }
   bool ok() const { return ok_; }
-  bool degraded() const override { return ok_ && degraded_; }
+  bool degraded() const override { return ok_ && degraded_.load(); }
   std::string error() const { return error_; }
  private:
   struct impl;
   std::unique_ptr<impl> p_;
-  const config* cfg_;
   int input_size_ = 640;
   bool ok_ = false;
-  bool degraded_ = false;
+  std::atomic<bool> degraded_{false};
+  float conf_snapshot_ = 0.35f, nms_snapshot_ = 0.45f;  // by-value config scalars (audit M3)
   std::string error_;
 };
 #endif

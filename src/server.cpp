@@ -35,6 +35,12 @@ bool dashboard_server::is_loopback_bind() const {
 }
 
 bool dashboard_server::start() {
+  std::lock_guard<std::mutex> lk(lifecycle_m_);
+  if (th_.joinable()) return listen_state_.load() == 1;  // already started: never assign over joinable thread
+  if (!svr_) svr_ = std::make_unique<httplib::Server>();  // restart after stop recreated the server
+  stopping_ = false;
+  run_done_ = false;
+  listen_state_ = 0;
   th_ = std::thread([this] { run(); });
   for (int i = 0; i < 40 && listen_state_.load() == 0; i++)
     std::this_thread::sleep_for(std::chrono::milliseconds(50));
@@ -42,10 +48,22 @@ bool dashboard_server::start() {
 }
 
 void dashboard_server::stop() {
+  std::lock_guard<std::mutex> lk(lifecycle_m_);
   stopping_ = true;
-  { std::lock_guard<std::mutex> lk(m_); }
+  { std::lock_guard<std::mutex> lk2(m_); }
   cv_.notify_all();
-  if (svr_) svr_->stop();
+  // Retry stop until the run thread actually exits (audit slice12 H2 +
+  // slice18 M1): svr_->stop() is a no-op before httplib is running, so a
+  // single call can miss a late-binding thread and join would hang forever.
+  auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+  while (!run_done_.load() && std::chrono::steady_clock::now() < deadline) {
+    if (svr_) svr_->stop();
+    if (th_.joinable()) {
+      // wait briefly for run() to publish done, then re-issue stop
+      std::this_thread::sleep_for(std::chrono::milliseconds(25));
+    } else break;
+    if (!th_.joinable()) break;
+  }
   if (th_.joinable()) th_.join();
   svr_.reset();  // join httplib pool threads while m_/cv_ are still alive (audit HIGH-7)
 }
@@ -251,7 +269,13 @@ void dashboard_server::run() {
     res.set_content("{\"ok\":true}", "application/json");
   });
 
-  svr.Get("/stream.mjpg", [this](const httplib::Request&, httplib::Response& res) {
+  svr.Get("/stream.mjpg", [this](const httplib::Request& req, httplib::Response& res) {
+    if (req.method == "HEAD") { res.status = 405; return; }  // audit slice12 H1: HEAD never invokes provider
+    struct conn_state { unsigned long long last_version = 0; std::atomic<bool> counted{true}; };
+    auto st = std::make_shared<conn_state>();  // allocate BEFORE admission (audit slice12 L1)
+    auto release = [this, st]() {
+      if (st->counted.exchange(false, std::memory_order_acq_rel)) stream_clients_--;
+    };
     {  // CAS admission (audit LOW-1): check-then-increment race closed.
       int c = stream_clients_.load();
       bool admitted = false;
@@ -265,11 +289,6 @@ void dashboard_server::run() {
         return;
       }
     }
-    struct conn_state { unsigned long long last_version = 0; bool counted = true; };
-    auto st = std::make_shared<conn_state>();
-    auto release = [this, st]() {
-      if (st->counted) { st->counted = false; stream_clients_--; }
-    };
     res.set_chunked_content_provider(
         "multipart/x-mixed-replace; boundary=frame",
         [this, st, release](size_t, httplib::DataSink& sink) {
@@ -296,11 +315,14 @@ void dashboard_server::run() {
             release();
             return false;
           }
-          return !stopping_.load();
-        });
+          if (stopping_.load()) { release(); return false; }  // audit slice12 H1: never exit unreleased
+          return true;
+        },
+        [release](bool) { release(); });  // httplib releaser: runs on Response destruction (audit slice12 H1)
   });
 
   svr.Get("/evidence/(.*)", [this, secure](const httplib::Request& req, httplib::Response& res) {
+    if (req.matches.size() < 2 || !req.matches[1].matched) { res.status = 404; return; }  // audit slice13 LOW (sub_match::matched is a field in libstdc++)
     std::string name = req.matches[1];
     if (name.find("..") != std::string::npos || name.find('/') != std::string::npos ||
         name.find('\\') != std::string::npos) { res.status = 400; return; }
@@ -310,15 +332,17 @@ void dashboard_server::run() {
     else if (ext == ".avi") ct = "video/x-msvideo";
     else { res.status = 404; return; }  // allowlist only (never serve config/secrets)
     std::string path = (fs::path(evidence_dir_) / name).string();
-    std::error_code fec;
-    auto fsz = fs::file_size(path, fec);
-    if (fec) { res.status = 404; return; }
-    if (fsz > 32 * 1024 * 1024) { res.status = 413; return; }  // audit LOW-6: never slurp unbounded files
-    std::ifstream in(path, std::ios::binary);
+    std::ifstream in(path, std::ios::binary | std::ios::ate);
     if (!in) { res.status = 404; return; }
-    std::ostringstream ss; ss << in.rdbuf();
+    auto fsz = in.tellg();
+    const std::streamoff kMaxEvidence = 32 * 1024 * 1024;
+    if (fsz < 0 || fsz > kMaxEvidence) { res.status = 413; return; }
+    in.seekg(0);
+    std::string body;
+    body.resize((size_t)fsz);
+    if (fsz > 0 && !in.read(body.data(), fsz)) { res.status = 500; return; }
     secure(res);
-    res.set_content(ss.str(), ct);
+    res.set_content(std::move(body), ct);  // move overload: one copy total (audit slice13 LOW)
   });
 
   svr.set_mount_point("/", www_dir_.c_str());
@@ -328,8 +352,12 @@ void dashboard_server::run() {
 
   bool ok = false;
   try {
-    if (!svr.bind_to_port(host_.c_str(), port_)) {
+    if (stopping_.load()) {
+      listen_state_ = -1;  // stopped before bind: never enter listen (audit slice12 H2)
+    } else if (!svr.bind_to_port(host_.c_str(), port_)) {
       std::cerr << "[dashboard] bind failed on " << host_ << ":" << port_ << " (port in use?)\n";
+    } else if (stopping_.load()) {
+      listen_state_ = -1;  // stopped during bind: do not enter listen loop
     } else {
       listen_state_ = 1;  // bound and about to serve: start() may proceed
       bool served = svr.listen_after_bind();
@@ -341,7 +369,8 @@ void dashboard_server::run() {
     ok = false;
   }
   if (listen_state_.load() == 0) listen_state_ = ok ? 1 : -1;
-  else if (!ok && !stopping_.load()) listen_state_ = -1;
+  else if (!ok && !stopping_.load() && listen_state_.load() == 1) listen_state_ = -1;
+  run_done_ = true;
 }
 
 }  // namespace signaleye

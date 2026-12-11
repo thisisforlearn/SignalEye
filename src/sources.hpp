@@ -25,6 +25,10 @@ class source {
 class sim_source : public source {
  public:
   sim_source(const config& cfg, scenario s);
+  sim_source(const sim_source&) = delete;              // audit slice11 L1: no movable-from null scene_
+  sim_source& operator=(const sim_source&) = delete;
+  sim_source(sim_source&&) = delete;
+  sim_source& operator=(sim_source&&) = delete;
   bool next(frame& f) override;
   std::vector<detection> ground_truth() const override { return gt_; }
   const char* name() const override { return "SIM"; }

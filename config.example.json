@@ -1,0 +1,57 @@
+{
+  "_comment": "SignalEye config. Copy to config.json and edit. NEVER commit config.json (it may hold secrets).",
+  "camera": {
+    "source": "sim",
+    "esp32_url": "http://192.168.1.50",
+    "image_path": "tools/sample.jpg",
+    "capture_interval_ms": 200,
+    "scenario": "normal",
+    "sim_width": 640,
+    "sim_height": 480,
+    "sim_speed": 1.0
+  },
+  "detector": {
+    "model_path": "models/yolo11n.onnx",
+    "input_size": 640,
+    "confidence": 0.35,
+    "nms_iou": 0.45,
+    "infer_every_frames": 3,
+    "ort_threads": 0
+  },
+  "signal": {
+    "min_green_s": 6,
+    "max_green_s": 25,
+    "yellow_s": 2,
+    "all_red_s": 1,
+    "ped_walk_s": 8
+  },
+  "zones": {
+    "inter_x0": 0.40, "inter_y0": 0.40, "inter_x1": 0.60, "inter_y1": 0.60,
+    "stop_ns": 0.117, "stop_ew": 0.100, "stop_margin": 0.02
+  },
+  "events": {
+    "red_conf": 0.45,
+    "accident_conf": 0.50,
+    "accident_stop_s": 1.0
+  },
+  "evidence": { "dir": "evidence", "clip_seconds": 5 },
+  "plate": {
+    "ocr_model": "models/plate_rec.onnx",
+    "charset": "models/plate_charset.txt"
+  },
+  "alerts": {
+    "webhook_url": "",
+    "email_api_url": "",
+    "email_api_key": "",
+    "email_to": "",
+    "sms_numbers": "",
+    "gsm": { "port": "", "http_post_url": "", "apn": "" }
+  },
+  "lights": {
+    "backend": "virtual",
+    "esp32_url": "http://192.168.1.50",
+    "serial_port": "",
+    "esp32_token": ""
+  },
+  "dashboard": { "host": "127.0.0.1", "port": 8080, "token": "" }
+}

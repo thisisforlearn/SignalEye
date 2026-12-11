@@ -1,0 +1,25 @@
+SignalEye third-party notices
+=============================
+
+This repository vendors single-header libraries (so the one-line installer and
+offline builds work). License texts:
+
+- third_party/httplib.h        — cpp-httplib, MIT License
+  https://github.com/yhirose/cpp-httplib (LICENSE file in that repo)
+- third_party/stb_image.h      — stb_image, MIT / Public Domain (dual-licensed)
+  third_party/stb_image_write.h — stb_image_write, MIT / Public Domain
+  https://github.com/nothings/stb
+- third_party/json.hpp         — nlohmann/json, MIT License
+  https://github.com/nlohmann/json
+
+Not vendored in git (downloaded into ./third_party + ./models by
+tools/fetch_deps.* or the release installers):
+
+- ONNX Runtime                 — MIT License
+  https://github.com/microsoft/onnxruntime
+- YOLO11n model weights        — Ultralytics, AGPL-3.0 (see model card).
+  NOTE: AGPL weights + GPL-3.0 code: distributing a combined binary that
+  includes YOLO11n weights must satisfy AGPL terms for the weights part.
+  For strict GPL-only distribution use your own fine-tuned weights trained
+  under compatible terms, or replace the model file. SignalEye itself
+  (all source in src/, www/, firmware/) is GPL-3.0-or-later.

@@ -1,0 +1,656 @@
+/* SignalEye demo page — matte control-room styling, hand-made, no frameworks. */
+
+* {
+  box-sizing: border-box;
+}
+
+html {
+  scroll-behavior: smooth;
+}
+
+body {
+  margin: 0;
+  background: #14161a;
+  color: #e8e9eb;
+  font-family: "Segoe UI", system-ui, -apple-system, Arial, Helvetica, sans-serif;
+  font-size: 16px;
+  line-height: 1.55;
+}
+
+a {
+  color: #d8b25a;
+}
+
+a:hover {
+  color: #ecc97e;
+  text-decoration: underline;
+}
+
+/* ---------- header ---------- */
+
+.site-header {
+  background: #191b1f;
+  border-bottom: 1px solid #2c3038;
+}
+
+.header-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 18px 20px 14px 20px;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 14px;
+}
+
+.wordmark-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.mini-signal {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  background: #101215;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 6px 5px;
+}
+
+.mini-signal span {
+  display: block;
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  background: #33373f;
+}
+
+.mini-signal .m-red { background: #c23a2c; }
+.mini-signal .m-amber { background: #8a6d1f; }
+.mini-signal .m-green { background: #2f7a48; }
+
+.wordmark {
+  margin: 0;
+  font-size: 28px;
+  line-height: 1.1;
+  letter-spacing: 3px;
+  font-weight: 700;
+}
+
+.tagline {
+  margin: 3px 0 0 0;
+  color: #9aa0a8;
+  font-size: 14px;
+}
+
+.byline {
+  margin-left: 10px;
+  color: #9aa0a8;
+  font-size: 13px;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+}
+
+.site-nav {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.site-nav a {
+  color: #cfd3d8;
+  text-decoration: none;
+  font-size: 14px;
+  padding: 6px 10px;
+  border: 1px solid transparent;
+  border-radius: 3px;
+}
+
+.site-nav a:hover {
+  background: #1d2026;
+  border-color: #2c3038;
+  color: #ffffff;
+  text-decoration: none;
+}
+
+/* ---------- layout ---------- */
+
+main {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 20px 10px 20px;
+}
+
+section {
+  margin-bottom: 34px;
+}
+
+h2 {
+  font-size: 21px;
+  margin: 0 0 6px 0;
+  padding-bottom: 6px;
+  border-bottom: 1px solid #2c3038;
+  letter-spacing: 0.4px;
+}
+
+h3 {
+  font-size: 16px;
+  margin: 18px 0 6px 0;
+}
+
+p {
+  margin: 8px 0;
+}
+
+.muted {
+  color: #9aa0a8;
+  font-size: 14px;
+}
+
+.mono,
+code,
+kbd {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, "Courier New", monospace;
+  font-variant-numeric: tabular-nums;
+}
+
+.panel {
+  background: #1d2026;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 16px;
+}
+
+/* ---------- demo ---------- */
+
+.demo-badge {
+  display: inline-block;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 12px;
+  color: #e8c46a;
+  border: 1px solid #6b5a26;
+  background: #23201a;
+  border-radius: 3px;
+  padding: 2px 8px;
+  margin-left: 10px;
+  vertical-align: middle;
+  letter-spacing: 0.3px;
+}
+
+.demo-layout {
+  display: flex;
+  gap: 16px;
+  align-items: flex-start;
+  margin-top: 14px;
+}
+
+.stage-column {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.canvas-frame {
+  background: #101215;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 10px;
+}
+
+canvas#sim-canvas {
+  display: block;
+  width: 100%;
+  height: auto;
+  background: #22252b;
+  border: 1px solid #2c3038;
+}
+
+.stage-below {
+  display: flex;
+  gap: 16px;
+  margin-top: 12px;
+  align-items: flex-start;
+  flex-wrap: wrap;
+}
+
+/* signal heads (CSS circles — same look as the real lamp head) */
+
+.signal-row {
+  display: flex;
+  gap: 18px;
+}
+
+.signal-unit {
+  text-align: center;
+}
+
+.signal-unit-label {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 12px;
+  color: #9aa0a8;
+  letter-spacing: 1px;
+  margin-bottom: 5px;
+}
+
+.signal-head {
+  background: #101215;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 8px 7px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  align-items: center;
+}
+
+.lamp {
+  width: 26px;
+  height: 26px;
+  border-radius: 50%;
+  background: #26292f;
+  border: 1px solid #3a3e46;
+}
+
+.lamp.red.on { background: #d23c2e; border-color: #d23c2e; }
+.lamp.amber.on { background: #e0a800; border-color: #e0a800; }
+.lamp.green.on { background: #3fa65a; border-color: #3fa65a; }
+
+.countdown-box {
+  background: #1d2026;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 10px 14px;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 14px;
+}
+
+.countdown-box .big-num {
+  font-size: 26px;
+  color: #ffffff;
+}
+
+.phase-label {
+  color: #e8c46a;
+}
+
+/* scenario buttons */
+
+.scenario-panel {
+  margin-top: 12px;
+  background: #1d2026;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 12px;
+}
+
+.scenario-title {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: #9aa0a8;
+  margin: 0 0 9px 0;
+}
+
+.scenario-buttons {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.scenario-btn {
+  font-family: inherit;
+  font-size: 14px;
+  color: #d7dae0;
+  background: #262a31;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 8px 13px;
+  cursor: pointer;
+}
+
+.scenario-btn:hover {
+  background: #2d3138;
+  color: #ffffff;
+}
+
+.scenario-btn.active {
+  background: #33302a;
+  border-color: #8a6d1f;
+  color: #ecc97e;
+}
+
+.sim-status {
+  margin: 10px 0 0 0;
+  font-size: 13px;
+  color: #9aa0a8;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+}
+
+/* alert feed */
+
+.feed-panel {
+  flex: 0 0 300px;
+  width: 300px;
+  background: #1d2026;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 12px;
+}
+
+.feed-title {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: #9aa0a8;
+  margin: 0 0 4px 0;
+}
+
+.feed-note {
+  font-size: 12px;
+  color: #7c828b;
+  margin: 0 0 10px 0;
+}
+
+#alert-feed {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 430px;
+  overflow-y: auto;
+}
+
+.alert-card {
+  background: #191b1f;
+  border: 1px solid #2c3038;
+  border-left: 3px solid #6b7280;
+  border-radius: 3px;
+  padding: 9px 10px;
+  font-size: 13px;
+}
+
+.alert-card.alert-violation {
+  border-left-color: #d23c2e;
+}
+
+.alert-card.alert-accident {
+  border-left-color: #e0a800;
+}
+
+.alert-card .alert-time {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 11px;
+  color: #7c828b;
+}
+
+.alert-card .alert-title {
+  font-weight: 700;
+  margin: 2px 0;
+}
+
+.alert-card .alert-detail {
+  color: #b9bec6;
+}
+
+.alert-card .alert-plate {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  color: #e8c46a;
+}
+
+/* ---------- how it works ---------- */
+
+.steps-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr 1fr 1fr;
+  gap: 12px;
+  margin-top: 14px;
+}
+
+.step-box {
+  background: #1d2026;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 14px;
+}
+
+.step-num {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 12px;
+  color: #8a6d1f;
+  letter-spacing: 1px;
+  display: block;
+  margin-bottom: 8px;
+  border: 1px solid #2c3038;
+  background: #191b1f;
+  width: 28px;
+  height: 22px;
+  line-height: 22px;
+  text-align: center;
+  border-radius: 3px;
+}
+
+.step-icon {
+  display: block;
+  margin: 4px 0 10px 0;
+}
+
+.step-box h3 {
+  margin: 0 0 6px 0;
+  font-size: 15px;
+}
+
+.step-box p {
+  margin: 0;
+  font-size: 14px;
+  color: #b9bec6;
+}
+
+.arrow-note {
+  text-align: center;
+  color: #6b7280;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 13px;
+  margin: 10px 0 0 0;
+}
+
+.false-positive-box {
+  margin-top: 16px;
+  background: #1d2026;
+  border: 1px solid #2c3038;
+  border-left: 3px solid #3fa65a;
+  border-radius: 3px;
+  padding: 14px 16px;
+}
+
+.false-positive-box h3 {
+  margin-top: 0;
+}
+
+.false-positive-box p {
+  margin: 4px 0;
+  color: #b9bec6;
+  font-size: 14px;
+}
+
+/* ---------- hardware table ---------- */
+
+table.hardware {
+  width: 100%;
+  border-collapse: collapse;
+  margin-top: 12px;
+  background: #1d2026;
+  border: 1px solid #2c3038;
+  font-size: 14px;
+}
+
+table.hardware th,
+table.hardware td {
+  text-align: left;
+  padding: 9px 12px;
+  border-bottom: 1px solid #2c3038;
+  vertical-align: top;
+}
+
+table.hardware th {
+  background: #191b1f;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 12px;
+  letter-spacing: 1px;
+  color: #9aa0a8;
+  border-bottom: 1px solid #2c3038;
+}
+
+table.hardware td:first-child {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  white-space: nowrap;
+  color: #eceef0;
+}
+
+table.hardware tr:last-child td {
+  border-bottom: none;
+}
+
+/* ---------- install ---------- */
+
+.install-block {
+  margin-top: 14px;
+}
+
+.install-label {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 13px;
+  color: #cfd3d8;
+  margin: 0 0 6px 0;
+}
+
+.code-row {
+  display: flex;
+  gap: 8px;
+  align-items: stretch;
+}
+
+pre.code-block {
+  flex: 1 1 auto;
+  margin: 0;
+  background: #101215;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 11px 13px;
+  overflow-x: auto;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, "Courier New", monospace;
+  font-size: 13px;
+  color: #d7dae0;
+  white-space: pre;
+}
+
+pre.code-block .prompt {
+  color: #6b7280;
+  user-select: none;
+}
+
+.copy-btn {
+  flex: 0 0 auto;
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 13px;
+  color: #d7dae0;
+  background: #262a31;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+  padding: 0 14px;
+  cursor: pointer;
+}
+
+.copy-btn:hover {
+  background: #2d3138;
+  color: #ffffff;
+}
+
+/* ---------- links / footer ---------- */
+
+.link-list {
+  list-style: none;
+  margin: 12px 0 0 0;
+  padding: 0;
+  background: #1d2026;
+  border: 1px solid #2c3038;
+  border-radius: 3px;
+}
+
+.link-list li {
+  padding: 11px 14px;
+  border-bottom: 1px solid #2c3038;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: baseline;
+  font-size: 15px;
+}
+
+.link-list li:last-child {
+  border-bottom: none;
+}
+
+.link-name {
+  font-family: Consolas, "Cascadia Mono", ui-monospace, monospace;
+  font-size: 13px;
+  color: #9aa0a8;
+  width: 120px;
+  flex: 0 0 120px;
+}
+
+.site-footer {
+  border-top: 1px solid #2c3038;
+  background: #191b1f;
+  margin-top: 10px;
+}
+
+.footer-inner {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 18px 20px 26px 20px;
+  font-size: 13px;
+  color: #9aa0a8;
+}
+
+.footer-inner p {
+  margin: 4px 0;
+}
+
+/* ---------- small screens ---------- */
+
+@media (max-width: 860px) {
+  .demo-layout {
+    flex-direction: column;
+  }
+
+  .feed-panel {
+    width: 100%;
+    flex: 1 1 auto;
+  }
+
+  .steps-grid {
+    grid-template-columns: 1fr 1fr;
+  }
+
+  .header-inner {
+    align-items: flex-start;
+  }
+}
+
+@media (max-width: 540px) {
+  .steps-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .code-row {
+    flex-direction: column;
+  }
+
+  .copy-btn {
+    padding: 8px 14px;
+  }
+
+  table.hardware td:first-child {
+    white-space: normal;
+  }
+}

@@ -1,0 +1,45 @@
+# SignalEye - Copyright (C) 2026 Vaibhav
+# Secrets / local config
+config.json
+config*.json
+!config.example.json
+*.bak
+*token*
+config.local.json
+credentials.json
+secrets.json
+.env
+.env.*
+!.env.example
+*.key
+*.pem
+*.p12
+*.pfx
+id_rsa
+id_ed25519
+**/wifi_config.h
+
+# Build output
+build/
+*.exe
+*.dll
+*.so
+*.o
+*.obj
+
+# Downloaded deps (project-local; fetched by tools/fetch_deps.*)
+third_party/onnxruntime/
+third_party/ort-*.zip
+
+# Model weights are fetched by tools/fetch_deps.*; keep repo small.
+# (yolo11n.onnx is re-downloadable; remove this line if you prefer to vend it.)
+models/yolo11n.onnx
+models/plate_rec.onnx
+
+# Evidence + logs (may contain personal data)
+evidence/
+*.log
+
+tools/sample-bus.jpg
+
+Browser-images/

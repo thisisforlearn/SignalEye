@@ -1,0 +1,211 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SignalEye — Traffic Control Console</title>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<!-- Inline SVG icon sprite (simple stroke icons, no external assets) -->
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-camera" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="7" width="18" height="13" rx="2"/><circle cx="12" cy="13.5" r="3.4"/><path d="M8 7l1.4-2.4h5.2L16 7"/>
+  </symbol>
+  <symbol id="i-video" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2.5" y="6.5" width="13" height="11" rx="2"/><path d="M15.5 10.6l6-3.6v10l-6-3.6"/>
+  </symbol>
+  <symbol id="i-alert" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3.6L21.4 20H2.6z"/><path d="M12 10v4.4"/><path d="M12 17.3v.2"/>
+  </symbol>
+  <symbol id="i-signal" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="8" y="2.5" width="8" height="19" rx="2"/>
+    <circle cx="12" cy="6.6" r="1.15" fill="currentColor" stroke="none"/>
+    <circle cx="12" cy="12" r="1.15" fill="currentColor" stroke="none"/>
+    <circle cx="12" cy="17.4" r="1.15" fill="currentColor" stroke="none"/>
+  </symbol>
+  <symbol id="i-plate" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="2.5" y="5.5" width="19" height="13" rx="2"/><path d="M6 9.8h4M6 14h6M15.5 9.8h3M15.5 14h3"/>
+  </symbol>
+  <symbol id="i-person" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12.4" cy="4.4" r="1.9"/><path d="M11.8 7.2v4.8M11.8 9.2L9.2 11M11.8 9.4l2.8 1.4M11.8 12l-2.1 4.6-1.4 3.9M11.8 12l2.4 3.2.9 4.8"/>
+  </symbol>
+  <symbol id="i-info" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <circle cx="12" cy="12" r="8.6"/><path d="M12 11.2v4.8"/><path d="M12 8v.2"/>
+  </symbol>
+  <symbol id="i-download" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M12 3.5v10.5M7.5 10L12 14.5 16.5 10"/><path d="M4 16.5v3h16v-3"/>
+  </symbol>
+  <symbol id="i-image" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+    <rect x="3" y="4.5" width="18" height="15" rx="2"/><circle cx="8.6" cy="9.8" r="1.5"/><path d="M4 17.5l4.8-4.6 3.4 3.3L15.6 13l4.4 4.5"/>
+  </symbol>
+</svg>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true"><svg class="icon"><use href="#i-signal"/></svg></span>
+    <span class="brand-name">SIGNALEYE</span>
+    <span class="brand-sub">TRAFFIC CONTROL CONSOLE</span>
+  </div>
+  <span id="modeBadge" class="mode-badge mode-unknown">—</span>
+  <div class="topbar-right">
+    <span class="topstat">
+      <span id="connDot" class="conn-dot"></span>
+      <span id="connText" class="topstat-label">API</span>
+    </span>
+    <span class="topstat">
+      <span class="topstat-label">FPS</span>
+      <span id="topFps" class="mono">—</span>
+    </span>
+    <span id="clockNow" class="clock mono">--:--:--</span>
+  </div>
+</header>
+
+<main class="layout">
+
+  <!-- LEFT COLUMN -->
+  <div class="left-col">
+    <section class="panel camera-panel" aria-label="Live camera">
+      <div class="panel-head">
+        <h2 class="panel-title"><svg class="icon icon-sm"><use href="#i-camera"/></svg> LIVE CAMERA</h2>
+        <span id="overlayCamSource" class="panel-meta mono">CAM 01</span>
+      </div>
+      <div class="camera-frame">
+        <img id="streamImg" src="/stream.mjpg" alt="Live traffic camera stream">
+        <span class="overlay-badge overlay-tl"><span class="live-dot"></span> LIVE</span>
+        <span id="overlayPhase" class="overlay-badge overlay-tr mono">—</span>
+        <div id="streamOverlay" class="stream-overlay" hidden>
+          <svg class="icon icon-lg"><use href="#i-video"/></svg>
+          <div class="stream-overlay-title">STREAM RECONNECTING</div>
+          <div class="stream-overlay-sub mono">retrying /stream.mjpg …</div>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel signals-panel" aria-label="Signal heads">
+      <div class="panel-head">
+        <h2 class="panel-title"><svg class="icon icon-sm"><use href="#i-signal"/></svg> SIGNAL HEADS</h2>
+        <span id="phaseLabel" class="panel-meta mono">—</span>
+      </div>
+      <div class="signal-heads">
+        <div class="signal-group">
+          <div id="headNs" class="signal-head" data-axis="ns" role="img" aria-label="North–South signal">
+            <span class="lamp lamp-red" data-lamp="R"></span>
+            <span class="lamp lamp-amber" data-lamp="Y"></span>
+            <span class="lamp lamp-green" data-lamp="G"></span>
+          </div>
+          <div class="signal-label">
+            <span class="signal-name">NORTH–SOUTH</span>
+            <span id="nsStateLabel" class="signal-state mono">—</span>
+          </div>
+        </div>
+        <div class="signal-group">
+          <div id="headEw" class="signal-head" data-axis="ew" role="img" aria-label="East–West signal">
+            <span class="lamp lamp-red" data-lamp="R"></span>
+            <span class="lamp lamp-amber" data-lamp="Y"></span>
+            <span class="lamp lamp-green" data-lamp="G"></span>
+          </div>
+          <div class="signal-label">
+            <span class="signal-name">EAST–WEST</span>
+            <span id="ewStateLabel" class="signal-state mono">—</span>
+          </div>
+        </div>
+      </div>
+    </section>
+  </div>
+
+  <!-- RIGHT COLUMN -->
+  <div class="right-col">
+
+    <section class="panel" aria-label="Detection counts">
+      <div class="panel-head">
+        <h2 class="panel-title">COUNTS</h2>
+        <span class="panel-meta mono">PER FRAME</span>
+      </div>
+      <div class="counts-grid">
+        <div class="count-cell">
+          <span class="count-label">VEHICLES NS</span>
+          <span id="countNs" class="count-value mono">—</span>
+        </div>
+        <div class="count-cell">
+          <span class="count-label">VEHICLES EW</span>
+          <span id="countEw" class="count-value mono">—</span>
+        </div>
+        <div class="count-cell">
+          <span class="count-label">PEDESTRIANS</span>
+          <span id="countPed" class="count-value mono">—</span>
+        </div>
+        <div class="count-cell">
+          <span class="count-label">QUEUE</span>
+          <span id="countQueue" class="count-value mono">—</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Phase countdown">
+      <div class="panel-head">
+        <h2 class="panel-title">PHASE</h2>
+        <span id="countdownText" class="panel-meta mono">—</span>
+      </div>
+      <div class="countdown-track" role="progressbar" aria-label="Phase countdown" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" id="countdownTrack">
+        <div id="countdownFill" class="countdown-fill"></div>
+      </div>
+      <div class="phase-row">
+        <span class="phase-caption">CURRENT PHASE</span>
+        <span id="phaseName" class="phase-name mono">—</span>
+      </div>
+    </section>
+
+    <section class="panel" aria-label="Signal control">
+      <div class="panel-head">
+        <h2 class="panel-title">SIGNAL CONTROL</h2>
+        <span class="panel-meta mono">/api/control</span>
+      </div>
+      <div class="controls-grid">
+        <button type="button" class="btn btn-auto" data-action="auto">Auto AI</button>
+        <button type="button" class="btn" data-action="manual_ns">Manual NS</button>
+        <button type="button" class="btn" data-action="manual_ew">Manual EW</button>
+        <button type="button" class="btn" data-action="all_red">All Red</button>
+        <button type="button" class="btn btn-wide" data-action="pedestrian_call">
+          <svg class="icon icon-sm"><use href="#i-person"/></svg> Pedestrian Call
+        </button>
+        <button type="button" class="btn btn-emergency btn-wide" data-action="emergency">Emergency Stop</button>
+      </div>
+      <div class="panel-subhead">
+        <span>SCENARIO</span>
+        <span id="scenarioMeta" class="panel-meta mono">SIM ONLY</span>
+      </div>
+      <div class="controls-grid controls-grid-2">
+        <button type="button" class="btn btn-sm scenario-btn" data-action="scenario_normal">Normal</button>
+        <button type="button" class="btn btn-sm scenario-btn" data-action="scenario_redlight">Red-light</button>
+        <button type="button" class="btn btn-sm scenario-btn" data-action="scenario_accident">Accident</button>
+        <button type="button" class="btn btn-sm scenario-btn" data-action="scenario_queue">Queue</button>
+      </div>
+    </section>
+
+    <section class="panel events-panel" aria-label="Event feed">
+      <div class="panel-head">
+        <h2 class="panel-title"><svg class="icon icon-sm"><use href="#i-alert"/></svg> EVENTS</h2>
+        <span id="eventsMeta" class="panel-meta mono">0 RECORDED</span>
+      </div>
+      <ul id="eventsList" class="events-list">
+        <li class="events-empty">No events recorded.</li>
+      </ul>
+    </section>
+
+  </div>
+</main>
+
+<footer class="statusbar">
+  <span class="status-item"><span class="status-label">CAMERA SOURCE</span><span id="stCamera" class="status-value mono">—</span></span>
+  <span class="status-item"><span class="status-label">DETECTOR</span><span id="stDetector" class="status-value mono">—</span></span>
+  <span class="status-item"><span class="status-label">INFERENCE</span><span id="stInference" class="status-value mono">—</span></span>
+  <span class="status-item"><span class="status-label">UPTIME</span><span id="stUptime" class="status-value mono">—</span></span>
+  <span class="status-item"><span class="status-label">EVENTS</span><span id="stEvents" class="status-value mono">—</span></span>
+  <span class="status-item"><span class="status-label">ALERTS SENT</span><span id="stAlerts" class="status-value mono">—</span></span>
+</footer>
+
+</body>
+</html>

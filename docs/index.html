@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SignalEye — AI traffic light &amp; intersection guardian</title>
+<meta name="description" content="SignalEye is a small AI traffic light project: an ESP32-CAM watches an intersection, a mini-PC runs detection, signals adapt, and confirmed violations trigger an alert with a photo.">
+<link rel="stylesheet" href="demo.css">
+</head>
+<body>
+
+<header class="site-header">
+  <div class="header-inner">
+    <div>
+      <div class="wordmark-row">
+        <div class="mini-signal" aria-hidden="true">
+          <span class="m-red"></span>
+          <span class="m-amber"></span>
+          <span class="m-green"></span>
+        </div>
+        <h1 class="wordmark">SIGNALEYE</h1>
+        <span class="byline">by Vaibhav</span>
+      </div>
+      <p class="tagline">AI traffic light &amp; intersection guardian</p>
+    </div>
+    <nav class="site-nav" aria-label="Page sections">
+      <a href="#demo">Demo</a>
+      <a href="#how">How it works</a>
+      <a href="#hardware">Hardware</a>
+      <a href="#install">Install</a>
+      <a href="#source">Source</a>
+    </nav>
+  </div>
+</header>
+
+<main>
+
+  <!-- ======================= DEMO ======================= -->
+  <section id="demo">
+    <h2>Live simulated demo <span class="demo-badge">Simulated demo — not a real camera feed</span></h2>
+    <p class="muted">
+      This is a toy simulation running in your browser. It draws a top-down intersection,
+      toy cars, detection boxes and a two-phase signal. Nothing here is connected to a camera.
+      Pick a scenario to see how the guardian reacts.
+    </p>
+
+    <div class="demo-layout">
+      <div class="stage-column">
+        <div class="canvas-frame">
+          <canvas id="sim-canvas" width="720" height="480"></canvas>
+        </div>
+
+        <div class="stage-below">
+          <div class="signal-row" aria-label="Signal heads">
+            <div class="signal-unit">
+              <div class="signal-unit-label">NS</div>
+              <div class="signal-head" id="signal-ns">
+                <div class="lamp red" id="ns-red"></div>
+                <div class="lamp amber" id="ns-amber"></div>
+                <div class="lamp green on" id="ns-green"></div>
+              </div>
+            </div>
+            <div class="signal-unit">
+              <div class="signal-unit-label">EW</div>
+              <div class="signal-head" id="signal-ew">
+                <div class="lamp red on" id="ew-red"></div>
+                <div class="lamp amber" id="ew-amber"></div>
+                <div class="lamp green" id="ew-green"></div>
+              </div>
+            </div>
+          </div>
+
+          <div class="countdown-box">
+            <div><span class="phase-label" id="phase-label">NS green</span></div>
+            <div>next change in <span class="big-num mono" id="phase-countdown">6</span>s</div>
+            <div class="muted" style="font-size:12px;">phase: <span id="phase-name" class="mono">NS_GREEN</span></div>
+          </div>
+        </div>
+
+        <div class="scenario-panel">
+          <p class="scenario-title">SCENARIO</p>
+          <div class="scenario-buttons">
+            <button type="button" class="scenario-btn active" id="btn-normal" data-scenario="normal">Normal flow</button>
+            <button type="button" class="scenario-btn" id="btn-redlight" data-scenario="redlight">Red-light runner</button>
+            <button type="button" class="scenario-btn" id="btn-accident" data-scenario="accident">Accident</button>
+            <button type="button" class="scenario-btn" id="btn-rush" data-scenario="rush">Rush queue</button>
+          </div>
+          <p class="sim-status" id="sim-status">scenario: normal — cars obey the signal, phases alternate NS / EW.</p>
+        </div>
+      </div>
+
+      <aside class="feed-panel" aria-label="Alert feed">
+        <p class="feed-title">EVENT FEED</p>
+        <p class="feed-note">Alerts are only shown after a confirmed event, like the real system.</p>
+        <div id="alert-feed">
+          <div class="alert-card">
+            <div class="alert-time mono">--:--:--</div>
+            <div class="alert-title">System ready</div>
+            <div class="alert-detail">Simulation started. Waiting for a confirmed event.</div>
+          </div>
+        </div>
+      </aside>
+    </div>
+
+    <p class="muted" style="margin-top:12px;">
+      Cars stop at the white stop line on red. Detection labels (for example <span class="mono">car 91%</span>)
+      are drawn around each vehicle, the same idea as the bounding boxes from the real detector.
+      Try <span class="mono">Red-light runner</span> and watch the evidence alert appear in the feed.
+    </p>
+  </section>
+
+  <!-- ======================= HOW IT WORKS ======================= -->
+  <section id="how">
+    <h2>How it works</h2>
+    <p class="muted">Four parts, no cloud. The camera is dumb, the mini-PC does the thinking, and the signal head does the talking.</p>
+
+    <div class="steps-grid">
+      <div class="step-box">
+        <span class="step-num">01</span>
+        <svg class="step-icon" width="48" height="34" viewBox="0 0 48 34" fill="none" stroke="#b9bec6" stroke-width="1.6" aria-hidden="true">
+          <rect x="2" y="8" width="28" height="19" rx="2"></rect>
+          <path d="M30 13 L46 6 V28 L30 21 Z"></path>
+          <circle cx="14" cy="17.5" r="5"></circle>
+        </svg>
+        <h3>ESP32-CAM sees</h3>
+        <p>An ESP32-CAM module is mounted facing the intersection and streams frames over Wi-Fi to the mini-PC on the local network.</p>
+      </div>
+
+      <div class="step-box">
+        <span class="step-num">02</span>
+        <svg class="step-icon" width="48" height="34" viewBox="0 0 48 34" fill="none" stroke="#b9bec6" stroke-width="1.6" aria-hidden="true">
+          <rect x="10" y="6" width="28" height="22" rx="2"></rect>
+          <path d="M18 6 V2 M24 6 V2 M30 6 V2 M18 32 V28 M24 32 V28 M30 32 V28 M10 13 H6 M10 20 H6 M42 13 H38 M42 20 H38"></path>
+          <rect x="18" y="12" width="12" height="10"></rect>
+        </svg>
+        <h3>Mini-PC is the brain</h3>
+        <p>YOLO11n runs CPU-only on a small mini-PC (4&nbsp;GB RAM is enough). It detects vehicles, tracks them across frames and checks the stop line.</p>
+      </div>
+
+      <div class="step-box">
+        <span class="step-num">03</span>
+        <svg class="step-icon" width="48" height="34" viewBox="0 0 48 34" fill="none" stroke="#b9bec6" stroke-width="1.6" aria-hidden="true">
+          <rect x="16" y="2" width="16" height="30" rx="2"></rect>
+          <circle cx="24" cy="8" r="3"></circle>
+          <circle cx="24" cy="17" r="3"></circle>
+          <circle cx="24" cy="26" r="3"></circle>
+          <path d="M8 28 H16 M32 10 H40"></path>
+        </svg>
+        <h3>Signals adapt, relays switch</h3>
+        <p>Phase timing adapts to the queue that is actually waiting. Relays switch the real signal bulbs on and off.</p>
+      </div>
+
+      <div class="step-box">
+        <span class="step-num">04</span>
+        <svg class="step-icon" width="48" height="34" viewBox="0 0 48 34" fill="none" stroke="#b9bec6" stroke-width="1.6" aria-hidden="true">
+          <path d="M24 4 L42 8 V18 C42 26 34 30 24 32 C14 30 6 26 6 18 V8 Z"></path>
+          <path d="M24 11 V19 M24 23.5 V24"></path>
+        </svg>
+        <h3>Alerts with photo / clip</h3>
+        <p>Only confirmed events produce an alert, with a saved photo (and a short clip where enabled) sent to the owner: red-light violation and accident.</p>
+      </div>
+    </div>
+
+    <p class="arrow-note">ESP32-CAM -&gt; mini-PC (YOLO11n) -&gt; relays / bulbs -&gt; alerts</p>
+
+    <div class="false-positive-box">
+      <h3>No alert on a single frame</h3>
+      <p><strong>False positives are filtered before anything is sent.</strong> A detection is confirmed over multiple frames before any alert is raised: the tracker has to see the same vehicle cross the stop line on red, frame after frame, and the crossing has to stay consistent.</p>
+      <p>A one-frame flicker, a shadow, or a detector glitch gets dropped. That is why the demo feed above stays quiet during normal flow — and why a real violation shows up with evidence instead of noise.</p>
+    </div>
+  </section>
+
+  <!-- ======================= HARDWARE ======================= -->
+  <section id="hardware">
+    <h2>Hardware</h2>
+    <p class="muted">Cheap, off-the-shelf parts. Nothing here needs a special rig — a working demo intersection can be built from this list.</p>
+
+    <table class="hardware">
+      <thead>
+        <tr><th>Component</th><th>Role in SignalEye</th><th>Notes</th></tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td>ESP32-CAM</td>
+          <td>Camera node at the intersection</td>
+          <td>Streams frames over Wi-Fi to the mini-PC. Keep it on a shaded mount; direct sun washes the image out.</td>
+        </tr>
+        <tr>
+          <td>Mini-PC (4 GB RAM)</td>
+          <td>Detection brain</td>
+          <td>Runs YOLO11n CPU-only. No GPU needed. A small fanless box is fine.</td>
+        </tr>
+        <tr>
+          <td>Relay module</td>
+          <td>Switches the signal bulbs</td>
+          <td>Relay-logic encoding per direction (enable + select channels; colours via NC/NO contacts). Opto-isolated boards are preferable.</td>
+        </tr>
+        <tr>
+          <td>Signal bulbs / lamps</td>
+          <td>Red / amber / green heads</td>
+          <td>Draw the lamp supply separately from the logic supply. Bulbs, LEDs or a model signal head all work for a demo.</td>
+        </tr>
+        <tr>
+          <td>A7670C 4G module</td>
+          <td>4G uplink for alerts</td>
+          <td>Sends an instant SMS alert, and POSTs the evidence JPEG to a relay server (which forwards it as e-mail), when there is no usable Wi-Fi or broadband at the site.</td>
+        </tr>
+        <tr>
+          <td>LM2596 regulator</td>
+          <td>Steps 12 V down to ~3.9 V for the 4G modem only</td>
+          <td>Dedicated modem supply (TX bursts sag shared rails). Set the output once with a meter before connecting the modem. Do not guess the voltage.</td>
+        </tr>
+        <tr>
+          <td>Power supplies</td>
+          <td>5 V logic + lamp supply</td>
+          <td>Separate supplies for the ESP32-CAM / relays and for the bulbs. Fuse the lamp line.</td>
+        </tr>
+      </tbody>
+    </table>
+
+    <p class="muted" style="margin-top:10px;">Mains wiring and lamp circuits can hurt you. If you are not sure, have someone qualified check the relay and bulb wiring before power-up.</p>
+  </section>
+
+  <!-- ======================= INSTALL ======================= -->
+  <section id="install">
+    <h2>Install</h2>
+    <p class="muted">
+      One-line installers are published with the releases. The commands below point at
+      <a class="mono" href="https://github.com/thisisforlearn/SignalEye/releases">github.com/thisisforlearn/SignalEye/releases</a>
+      (replace the path with the release you downloaded if needed).
+    </p>
+
+    <div class="install-block">
+      <p class="install-label">Windows (PowerShell)</p>
+      <div class="code-row">
+        <pre class="code-block"><code id="install-ps"><span class="prompt">PS&gt; </span>irm https://github.com/thisisforlearn/SignalEye/releases/latest/download/install.ps1 | iex</code></pre>
+        <button type="button" class="copy-btn" data-copy="irm https://github.com/thisisforlearn/SignalEye/releases/latest/download/install.ps1 | iex">Copy</button>
+      </div>
+    </div>
+
+    <div class="install-block">
+      <p class="install-label">Linux / macOS (bash)</p>
+      <div class="code-row">
+        <pre class="code-block"><code id="install-sh"><span class="prompt">$ </span>curl -fsSL https://github.com/thisisforlearn/SignalEye/releases/latest/download/install.sh | bash</code></pre>
+        <button type="button" class="copy-btn" data-copy="curl -fsSL https://github.com/thisisforlearn/SignalEye/releases/latest/download/install.sh | bash">Copy</button>
+      </div>
+    </div>
+
+    <p class="muted" style="margin-top:12px;">
+      Read a script before you pipe it into a shell. The installers are plain scripts in the release —
+      open them, check what they do, then run them.
+    </p>
+  </section>
+
+  <!-- ======================= SOURCE / LINKS ======================= -->
+  <section id="source">
+    <h2>Source &amp; links</h2>
+    <ul class="link-list">
+      <li>
+        <span class="link-name">GitHub</span>
+        <a href="https://github.com/thisisforlearn">github.com/thisisforlearn</a>
+        <span class="muted">— main repository and releases</span>
+      </li>
+      <li>
+        <span class="link-name">GitLab</span>
+        <a href="https://gitlab.com/neko-meow">gitlab.com/neko-meow</a>
+        <span class="muted">— mirror</span>
+      </li>
+      <li>
+        <span class="link-name">Hugging Face</span>
+        <a href="https://huggingface.co/neko-i-am-a-cat">huggingface.co/neko-i-am-a-cat</a>
+        <span class="muted">— model card</span>
+      </li>
+      <li>
+        <span class="link-name">Releases</span>
+        <a href="https://github.com/thisisforlearn/SignalEye/releases">github.com/thisisforlearn/SignalEye/releases</a>
+        <span class="muted">— installers used above</span>
+      </li>
+    </ul>
+    <p class="muted" style="margin-top:12px;">
+      Author: Vaibhav. Released under the GPL-3.0 license — see the LICENSE file in the repository.
+      This demo page (HTML / CSS / JS) is part of the same project.
+    </p>
+  </section>
+
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <p>Copyright (C) 2026 Vaibhav, SignalEye, GPL-3.0</p>
+    <p>Simulation runs entirely in your browser; no video leaves this page.</p>
+    <p><span class="mono">SIGNALEYE</span> — AI traffic light &amp; intersection guardian. Simulated demo — not a real camera feed.</p>
+  </div>
+</footer>
+
+<script src="demo.js"></script>
+</body>
+</html>

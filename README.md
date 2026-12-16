@@ -182,5 +182,10 @@ an overshoot kills it); never power the ESP32-CAM from a weak USB port
 signal controller.
 
 ---
+and also like have a md for your ai too for this project:
+see at url : https://github.com/thisisforlearn/ai-pro
+(and yes i just have split it now it is simpler for your agents to not mess with the md (and things like that )
+
+---
 
 Copyright © 2026 Vaibhav, SignalEye. GPL-3.0-or-later.
